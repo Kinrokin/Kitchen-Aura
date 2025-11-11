@@ -1,0 +1,47 @@
+# docker-compose.prod.yml
+version: '3.9'
+
+services:
+  api:
+    # Pull the image built by the CI/CD pipeline
+    image: ghcr.io/your-org/wastenot-backend:latest
+    ports:
+      - "8000:8000"
+    # In production, secrets and env vars are injected
+    # by the orchestrator (e.g., Kubernetes, AWS Secrets Manager)
+    # environment:
+    #   - ASYNC_DATABASE_URL=...
+    #   - OTEL_EXPORTER_OTLP_ENDPOINT=...
+    # secrets:
+    #   - APP_PRIVATE_KEY
+    #   - APP_PUBLIC_KEY
+    depends_on:
+      - db
+      - jaeger
+    # The CMD from the Dockerfile (gunicorn) is used automatically
+
+  db:
+    image: postgres:15-alpine
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+    # Production DB credentials should be injected as secrets
+    # environment:
+    #   - POSTGRES_USER_FILE=/run/secrets/db_user
+    #   - POSTGRES_PASSWORD_FILE=/run/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    ports:
+      - "4318:4318"
+      - "16686:16686"
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+
+volumes:
+  postgres_prod_data:
+  

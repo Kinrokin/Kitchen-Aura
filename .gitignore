@@ -1,0 +1,58 @@
+# .gitignore
+
+# --- Bytecode & Caches ---
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage* # Covers .coverage and related files
+htmlcov/  # Coverage HTML reports
+.mypy_cache/
+.ruff_cache/
+
+# --- Virtual Environments ---
+.venv/
+venv/
+ENV/
+env/
+
+# --- IDEs & Editors ---
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# --- OS Files ---
+.DS_Store
+Thumbs.db
+
+# --- Build Artifacts ---
+dist/
+build/
+*.egg-info/
+*.egg
+
+# --- Local Development Secrets & Config ---
+# NEVER commit your actual .env file or real secrets!
+.env
+dev-secrets/ # Ignore the entire development secrets folder
+
+# --- Docker ---
+# Named volumes (like postgres_data) live outside the project dir,
+# so they don't need to be ignored here.
+
+# --- Log files ---
+*.log
+
+# --- Terraform ---
+# Ignore Terraform state files and plan caches if run locally
+# (Remote state in GCS is the recommended practice)
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfvars
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraform.lock.hcl

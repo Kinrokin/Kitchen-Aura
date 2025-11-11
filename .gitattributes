@@ -1,0 +1,13 @@
+# Set default line endings to 'lf' for all text files
+* text=auto eol=lf
+
+# Force specific files to use 'lf' (critical for shell scripts and Python)
+*.py text eol=lf
+*.sh text eol=lf
+*.example text eol=lf
+*.ini text eol=lf
+
+# Binary files that should never have line-ending conversion
+*.png binary
+*.jpg binary
+*.jpeg binary

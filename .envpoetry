@@ -1,0 +1,1 @@
+"APP_PUBLIC_KEY_PATH=./keys/public.pem"  run alembic revision --autogenerate -m "Add Pillar 1 ingestion tables, types, and indexes"

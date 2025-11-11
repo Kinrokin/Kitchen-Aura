@@ -1,0 +1,66 @@
+# .github/workflows/ci.yml
+# Our Automated Kitchen Quality Check Workflow 🧑‍🍳
+
+name: Kitchen Aura CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches_ignore: [ "main" ] # Check recipes before adding to the main cookbook
+
+jobs:
+  lint-format:
+    name: "Check Recipe Formatting & Style"
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Checkout the Cookbook"
+        uses: actions/checkout@v4
+      - name: "Setup Python Environment"
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: "Install Poetry (Our Recipe Manager)"
+        run: pip install poetry
+      - name: "Gather Ingredients (Install Dependencies)"
+        run: poetry install
+      - name: "Run Ruff (Quick Style Check)"
+        run: poetry run ruff check .
+      - name: "Run Black (Strict Formatting Check)"
+        run: poetry run black --check .
+
+  static-analysis:
+    name: "Check Ingredient Types (mypy)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Checkout the Cookbook"
+        uses: actions/checkout@v4
+      - name: "Setup Python Environment"
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: "Install Poetry"
+        run: pip install poetry
+      - name: "Gather Ingredients"
+        run: poetry install
+      - name: "Run mypy (Type Checking)"
+        run: poetry run mypy . # Check all our code packages
+
+  run-integration-tests:
+    name: "Taste Test in the Integration Kitchen"
+    runs-on: ubuntu-latest
+    needs: [lint-format, static-analysis] # Only taste if formatting & types are good
+    steps:
+      - name: "Checkout the Cookbook"
+        uses: actions/checkout@v4
+      - name: "Setup Python Environment"
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: "Install Poetry"
+        run: pip install poetry
+      - name: "Gather All Kitchen Tools & Ingredients"
+        run: poetry install --with dev # Install dev dependencies too
+      - name: "Run Integration Taste Tests (pytest)"
+        # Needs Docker access, provided by GitHub runners
+        run: poetry run pytest tests/integration/

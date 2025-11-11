@@ -1,0 +1,82 @@
+# .github/workflows/deploy.yml
+# Our Automated Delivery Service to the Production Kitchen 🚚
+
+name: Deploy Kitchen Aura to Production
+
+on:
+  push:
+    branches: [ "main" ] # Deliver when the main cookbook is updated
+
+jobs:
+  build-and-push-container:
+    name: "Prepare & Package the Food Container"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # Permission to push to GHCR container registry
+
+    steps:
+      - name: "Checkout the Cookbook"
+        uses: actions/checkout@v4
+
+      - name: "Login to the Container Pantry (GHCR)"
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }} # Special token for Actions
+
+      - name: "Prepare Container Labels & Tags"
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }} # ghcr.io/your-org/kitchen-aura-backend
+          tags: |
+            type=sha # Tag with the unique code commit ID (e.g., ghcr.io/...:a1b2c3d)
+            type=raw,value=latest,enable={{is_default_branch}} # Tag 'main' branch as 'latest'
+
+      - name: "Build & Push the Container"
+        uses: docker/build-push-action@v5
+        with:
+          context: . # Build from the root directory
+          push: true # Push to GHCR
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  deliver-to-production:
+    name: "Deliver to Production Kitchen (GCP Cloud Run)"
+    runs-on: ubuntu-latest
+    needs: build-and-push-container # Only deliver if packaging was successful
+    environment: production # Use production secrets & settings from GitHub Environments
+    permissions:
+      contents: 'read'
+      id-token: 'write' # Needed for secure GCP authentication (Workload Identity)
+
+    steps:
+      - name: "Checkout the Cookbook (and Delivery Instructions)"
+        uses: actions/checkout@v4
+
+      - name: "Authenticate Delivery Driver with GCP"
+        id: 'auth'
+        uses: 'google-github-actions/auth@v2'
+        with:
+          # Securely connects GitHub Actions to GCP using OIDC
+          workload_identity_provider: 'projects/${{ secrets.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github/providers/github-provider'
+          service_account: 'terraform-deployer@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com' # Dedicated GCP account for Terraform
+
+      - name: "Get the Terraform Toolkit Ready"
+        uses: 'hashicorp/setup-terraform@v3'
+
+      - name: "Initialize Terraform (Read Kitchen Blueprints)"
+        run: |
+          cd terraform/
+          # Connect Terraform to the shared blueprint storage (GCS bucket)
+          terraform init -backend-config="bucket=${{ secrets.GCP_TF_STATE_BUCKET }}"
+
+      - name: "Apply Kitchen Blueprints (Deploy Infrastructure)"
+        run: |
+          cd terraform/
+          # Tell Terraform to build/update the production kitchen
+          terraform apply -auto-approve \
+            -var="docker_image_tag=${{ github.sha }}" \ # Use the specific container version we just built
+            -var="gcp_project_id=${{ secrets.GCP_PROJECT_ID }}"
