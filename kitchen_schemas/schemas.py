@@ -1,3 +1,4 @@
+from decimal import Decimal
 # kitchen_schemas/schemas.py
 # Our Shared Recipe Cards & Ingredient Lists (Pydantic Models) 📜
 
@@ -59,6 +60,9 @@ class PantryItemPublic(BaseModel):
     item_id: UUID
     chef_id: UUID # Renamed user_id
     ingredient_def_id: UUID # Renamed item_def_id
+    item_name: Optional[str] = None
+    remaining_quantity: Optional[Decimal] = None
+    unit: Optional[str] = None
     purchase_date: date
     best_before_date: Optional[date] = None # Renamed behavioral_expiry_date
     status: IngredientStatusEnum

@@ -6,7 +6,7 @@ services:
   db:
     image: postgres:15-alpine
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     env_file:
@@ -21,8 +21,8 @@ services:
   jaeger:
     image: jaegertracing/all-in-one:latest
     ports:
-      - "4318:4318" 
-      - "16686:16686"
+      - "127.0.0.1:4318:4318" 
+      - "127.0.0.1:16686:16686"
     environment:
       - COLLECTOR_OTLP_ENABLED=true
       
@@ -39,36 +39,19 @@ services:
     volumes:
       - ./alembic:/app/alembic
       - ./backend:/app/backend
-      - ./dev-secrets:/etc/secrets:ro
+      - ./.local-keys:/etc/secrets:ro
     depends_on:
       db:
         condition: service_healthy
 
-  # --- DEDICATED SEEDER JOB ---
-  seeder:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    command: /usr/local/bin/python /app/scripts/seed.py 
-    env_file:
-      - .env
-    environment:
-      - PYTHONPATH=/app  # CRITICAL FIX: Ensures 'backend' package is resolvable
-    volumes:
-      - ./scripts:/app/scripts
-      - ./backend:/app/backend
-      - ./dev-secrets:/etc/secrets:ro
-    depends_on:
-      alembic_migrator:
-        condition: service_completed_successfully
-
   # The main API service
   api:
+    user: "${KITCHEN_LOCAL_UID:-1001}:${KITCHEN_LOCAL_GID:-1001}"
     build:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     env_file:
       - .env
     environment:
@@ -79,13 +62,13 @@ services:
       - ./kitchen_client:/app/kitchen_client
       - ./kitchen_schemas:/app/kitchen_schemas
       - ./scripts:/app/scripts
-      - ./dev-secrets:/etc/secrets:ro
+      - ./.local-keys:/etc/secrets:ro
     depends_on:
       db:
         condition: service_healthy
       jaeger:
         condition: service_started
-      seeder:
+      alembic_migrator:
         condition: service_completed_successfully 
     
     # --- FINAL CLEAN COMMAND BLOCK (Purely Server Startup) ---
@@ -95,8 +78,8 @@ services:
       - |
         set -e
         echo "--- DB Check Complete. Starting API Service ---"
-        [ -f /etc/secrets/private.pem ] || { echo "FATAL: Private key missing! Check volume mount." && exit 1; }
-        [ -f /etc/secrets/public.pem ] || { echo "FATAL: Private key missing! Check volume mount." && exit 1; }
+        [ -r /etc/secrets/private.pem ] || { echo "FATAL: Private key missing! Check volume mount." && exit 1; }
+        [ -r /etc/secrets/public.pem ] || { echo "FATAL: Private key missing! Check volume mount." && exit 1; }
         echo "--- Key files verified ---"
         echo "--- Starting API Server (Foreground) ---"
         exec /usr/local/bin/python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload

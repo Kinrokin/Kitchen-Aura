@@ -1,180 +1,103 @@
-# Location: backend/pillar1/llm_client.py (FINAL CANONICAL VERSION)
-
-from typing import Protocol, List, Tuple, Dict, Any, Optional
-from decimal import Decimal
+"""Deterministic normalization for supported receipt lines."""
 import re
+from decimal import Decimal
+from fractions import Fraction
+from typing import Protocol
 from uuid import UUID
-from fastapi import Depends
-from functools import lru_cache
 
-from backend.config import settings
+from .schemas import CanonicalUnitEnum as Unit, FailedItem, FailureCodeEnum as Code, ParsedItem, SentinelOutputContract
 
-# Import the new, purified schemas
-from .schemas import (
-    SentinelOutputContract, ParsedItem, FailedItem, 
-    CanonicalUnitEnum, FailureCodeEnum
-)
+PRICE = re.compile(r"(?<![\w.\-])\$?\s*(\d{1,8}\.\d{2})\s*$")
+NUMBER = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\.\d+)"
+MEASURE = re.compile(r"(?<![\w.])(" + NUMBER + r")\s*(fl\s*oz|oz|ounces?|lbs?|pounds?|kg|kilograms?|g|grams?|ml|milliliters?|l|liters?|litres?|gal|gallons?|ea|each|ct|count)\b", re.I)
+COUNT = re.compile(r"^(" + NUMBER + r")\s+(?=[a-z])", re.I)
+MULTIPACK = re.compile(r"(?<![\w.])(\d+)\s*[x×]\s*$", re.I)
+PRODUCTS = {
+    "milk": "Milk", "whole milk": "Whole milk", "almond milk": "Almond milk",
+    "oat milk": "Oat milk", "skim milk": "Skim milk", "bread": "Bread",
+    "bread loaf": "Bread", "loaves bread": "Bread", "loaves of bread": "Bread",
+    "sourdough loaf": "Sourdough loaf", "cheese": "Cheese", "cheddar cheese": "Cheddar cheese",
+    "cheddar cheese block": "Cheddar cheese block", "egg": "Eggs", "eggs": "Eggs",
+    "large eggs": "Large eggs",
+}
+UNITS = {}
+for unit, factor, aliases in (
+    (Unit.POUND, Fraction(1, 16), "oz ounce ounces"),
+    (Unit.POUND, 1, "lb lbs pound pounds"), (Unit.KILOGRAM, 1, "kg kilogram kilograms"),
+    (Unit.KILOGRAM, Fraction(1, 1000), "g gram grams"),
+    (Unit.GALLON, 1, "gal gallon gallons"), (Unit.GALLON, Fraction(1, 128), "floz"),
+    (Unit.LITER, 1, "l liter liters litre litres"), (Unit.LITER, Fraction(1, 1000), "ml milliliter milliliters"),
+    (Unit.EACH, 1, "ea each ct count"),
+):
+    for alias in aliases.split():
+        UNITS[alias] = unit, factor
 
-# --- THE SENTINEL'S ALCHEMY TOOLS ---
 
-class TaxonomyMock:
-    """
-    Mocks the service that maps text to the ProductTaxonomy table.
-    In a real system, this would query product_taxonomy.
-    """
-    MAPPING = {
-        "milk": (1, "Whole Milk (Gallon)"), # taxonomy_id=1
-        "bread": (2, "Sourdough Loaf"), # taxonomy_id=2
-        "cheese": (3, "Cheddar Cheese Block"), # taxonomy_id=3
-        "eggs": (4, "Dozen Large Eggs") # taxonomy_id=4
-    }
-    
-    def classify(self, text: str) -> Optional[Tuple[int, str]]:
-        text_lower = text.lower()
-        for keyword, (tax_id, product_name) in self.MAPPING.items():
-            if keyword in text_lower:
-                return tax_id, product_name
-        return None
+class NeedsReview(ValueError):
+    def __init__(self, code, reason):
+        super().__init__(reason)
+        self.code = code
 
-class ParserUtility:
-    """Handles the extraction and unit normalization from raw text."""
-    
-    UNIT_MAPPING = {
-        r'\s(gal|gallon)s?': CanonicalUnitEnum.GALLON,
-        r'\s(lb|pound)s?': CanonicalUnitEnum.POUND,
-        r'\s(oz|ounce)s?': CanonicalUnitEnum.POUND, # Note: Normalizing oz to POUND
-        r'\s(l|liter|ltr)s?': CanonicalUnitEnum.LITER,
-        r'\s(kg|kilogram)s?': CanonicalUnitEnum.KILOGRAM,
-        r'\s(ea|each)s?': CanonicalUnitEnum.EACH,
-        r'\s(ct|count)s?': CanonicalUnitEnum.EACH,
-    }
 
-    def extract_price(self, text: str) -> Optional[Decimal]:
-        match = re.search(r'[$]?(\d{1,4}\.\d{2})[^\d]*$', text.strip())
-        if match:
-            return Decimal(match.group(1))
-        return None
+def amount(text):
+    try:
+        return sum(Fraction(n) for n in text.split())
+    except (ValueError, ZeroDivisionError):
+        raise NeedsReview(Code.AMBIGUOUS_UNIT, "Invalid quantity")
 
-    def extract_quantity_and_unit(self, text: str) -> Tuple[Decimal, CanonicalUnitEnum, str]:
-        unit = CanonicalUnitEnum.EACH
-        unit_match = ""
-        
-        for pattern, canonical_unit in self.UNIT_MAPPING.items():
-            match = re.search(pattern, text, re.IGNORECASE)
-            if match:
-                unit = canonical_unit
-                unit_match = match.group(0)
-                if unit == CanonicalUnitEnum.POUND and 'oz' in unit_match:
-                    # Convert ounces to pounds
-                    pass # Handled below
-                break
-        
-        quantity = Decimal("1.0")
-        qty_match = re.search(r'(?<!\$)\b(\d+(\.\d*)?)[\s\x00-\x1F]*[xX]?', text.strip())
-        
-        if qty_match and qty_match.group(1):
-            if not self.is_likely_price(text, qty_match.group(1)):
-                quantity = Decimal(qty_match.group(1))
 
-        # Handle oz -> lb conversion
-        if unit == CanonicalUnitEnum.POUND and 'oz' in unit_match:
-            quantity = quantity / Decimal("16.0") # Convert quantity to pounds
+def parse_line(line):
+    price = PRICE.search(line)
+    if not price:
+        raise NeedsReview(Code.VALUE_NOT_FOUND, "A trailing line total with two decimal places is required")
+    body = line[:price.start()].strip()
+    measure = MEASURE.search(body)
+    unit, qty = Unit.EACH, Fraction(1)
+    if measure:
+        unit, factor = UNITS[re.sub(r"\s", "", measure[2].lower())]
+        qty = amount(measure[1]) * factor
+        before = body[:measure.start()].strip()
+        multi = MULTIPACK.search(before)
+        if multi:
+            qty *= int(multi[1])
+            before = before[:multi.start()].strip()
+        body = " ".join((before, body[measure.end():])).strip()
+    else:
+        count = COUNT.match(body)
+        if count:
+            qty = amount(count[1])
+            body = body[count.end():].strip()
+    name = PRODUCTS.get(" ".join(body.casefold().split()))
+    if not name:
+        raise NeedsReview(Code.ITEM_NOT_CLASSIFIED, "Product or package description needs review")
+    scaled = qty * 10**9
+    if qty <= 0 or scaled.denominator != 1 or scaled >= 10**16 or (unit == Unit.EACH and qty.denominator != 1):
+        raise NeedsReview(Code.AMBIGUOUS_UNIT, "Quantity cannot be represented exactly in pantry units")
+    return ParsedItem(raw_text=line, item_name=name, quantity=Decimal(scaled.numerator).scaleb(-9).normalize(),
+                      unit=unit, price=Decimal(price[1]))
 
-        return quantity, unit, unit_match
 
-    def is_likely_price(self, text: str, number_str: str) -> bool:
-        if re.search(r'\.\d{2}', number_str) and re.search(r'\b' + re.escape(number_str) + r'[^\d]*$', text.strip()):
-            return True
-        return False
-        
 class NormalizationEngine:
-    """
-    The true Forge. Aligned with the Canonical Blueprint.
-    Outputs a SentinelOutputContract.
-    """
-    def __init__(self, api_key: str):
-        print(f"NormalizationEngine initialized. (API Key: {api_key[:4]}...)")
-        self.taxonomy = TaxonomyMock()
-        self.parser = ParserUtility()
+    def __init__(self, api_key: str | None = None):
+        # Optional argument retained for existing callers of the local normalizer.
+        pass
 
-    async def process_raw_text(
-        self, 
-        source_event_id: UUID, 
-        text: str
-    ) -> SentinelOutputContract:
-        
-        successes: List[ParsedItem] = []
-        failures: List[FailedItem] = []
-        raw_lines = text.strip().split('\n')
-
-        for line in raw_lines:
-            line = line.strip()
-            if not line:
+    async def process_raw_text(self, source_event_id: UUID, text: str) -> SentinelOutputContract:
+        items, failures = [], []
+        for raw in text.splitlines():
+            if not raw.strip():
                 continue
-
             try:
-                # 1. CLASSIFY
-                classification_result = self.taxonomy.classify(line)
-                if not classification_result:
-                    raise ValueError("ITEM_NOT_CLASSIFIED")
-                
-                taxonomy_id, product_name = classification_result
+                items.append(parse_line(raw))
+            except NeedsReview as exc:
+                failures.append(FailedItem(raw_line_item_text=raw, failure_code=exc.code,
+                                           failure_metadata={"reason": str(exc)}))
+        return SentinelOutputContract(source_event_id=source_event_id, parsed_items=items, failed_items=failures)
 
-                # 2. EXTRACT PRICE
-                price = self.parser.extract_price(line)
-                if price is None:
-                    raise ValueError("VALUE_NOT_FOUND")
-
-                # 3. EXTRACT QTY & UNIT
-                quantity, unit, unit_match = self.parser.extract_quantity_and_unit(line)
-                
-                successes.append(
-                    ParsedItem(
-                        raw_text=line,
-                        product_taxonomy_id=taxonomy_id,
-                        item_name=product_name,
-                        quantity=quantity,
-                        unit=unit,
-                        price=price
-                    )
-                )
-            except Exception as e:
-                # 3. ACTIVE LEARNING HOOK (Canonical)
-                error_str = str(e)
-                failure_code = FailureCodeEnum.UNHANDLED_EXCEPTION
-                
-                if "ITEM_NOT_CLASSIFIED" in error_str:
-                    failure_code = FailureCodeEnum.ITEM_NOT_CLASSIFIED
-                elif "VALUE_NOT_FOUND" in error_str:
-                    failure_code = FailureCodeEnum.VALUE_NOT_FOUND
-                
-                failures.append(
-                    FailedItem(
-                        raw_line_item_text=line, # Aligned with models.py
-                        failure_code=failure_code, # Aligned with models.py
-                        failure_metadata={"error": str(e), "raw_line": line} # Aligned with models.py
-                    )
-                )
-            
-        return SentinelOutputContract(
-            source_event_id=source_event_id,
-            parsed_items=successes,
-            failed_items=failures
-        )
-
-# --- The Sentinel's Interface Protocol ---
 
 class ILLMClient(Protocol):
-    """The abstract interface for The Forge."""
-    async def process_raw_text(
-        self, 
-        source_event_id: UUID, 
-        text: str
-    ) -> SentinelOutputContract:
-        ...
+    async def process_raw_text(self, source_event_id: UUID, text: str) -> SentinelOutputContract: ...
 
-# --- Dependency Injection for the Client (The Gateway to The Forge) ---
 
 def get_llm_client() -> ILLMClient:
-    """Returns the functional NormalizationEngine."""
-    return NormalizationEngine(api_key=settings.OPENAI_API_KEY or "dev_stub_key")
+    return NormalizationEngine()

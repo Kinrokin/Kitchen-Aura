@@ -1,3 +1,4 @@
+from decimal import Decimal
 # backend/services/inventory_service.py
 # The Pantry Manager - Business logic for handling ingredients. 🥫🥕
 
@@ -35,7 +36,7 @@ class PantryService: # Renamed class
         self.waste_log_repo = waste_log_repo
 
     async def mark_item_spoiled( # Renamed method
-        self, item_id: UUID, chef_id: UUID # Renamed param
+        self, item_id: UUID, chef_id: UUID, quantity: Decimal | None = None
     ) -> Tuple[PantryItem, WasteLog]:
         """
         Marks an ingredient as spoiled. This is the only correct way to do it.
@@ -67,7 +68,7 @@ class PantryService: # Renamed class
             )
 
         # 3. Update the ingredient's status (since we hold the lock, this is safe)
-        pantry_item.status = IngredientStatusEnum.spoiled # Update status
+        amount = self._remove_quantity(pantry_item, quantity, IngredientStatusEnum.spoiled)
         logger.debug("service.pantry.mark_spoiled.status_updated", item_id=item_id)
 
         # 4. Create a waste log entry
@@ -77,7 +78,7 @@ class PantryService: # Renamed class
         new_log = WasteLog(
             chef_id=chef_id, # Renamed field
             ingredient_def_id=pantry_item.ingredient_def_id, # Renamed field
-            days_kept=days_kept
+            days_kept=days_kept, pantry_item_id=item_id, quantity=amount, unit=pantry_item.unit
         )
 
         # 5. Ask the waste log organizer to record the entry
@@ -96,7 +97,7 @@ class PantryService: # Renamed class
         )
         return pantry_item, new_log
 
-    async def mark_item_used(self, item_id: UUID, chef_id: UUID) -> PantryItem: # Renamed method/params
+    async def mark_item_used(self, item_id: UUID, chef_id: UUID, quantity: Decimal | None = None) -> PantryItem: # Renamed method/params
         """
         Marks an ingredient as used/consumed. This is the only correct way.
         Ensures atomicity using database locks.
@@ -126,7 +127,7 @@ class PantryService: # Renamed class
             )
 
         # 3. Update the ingredient's status
-        pantry_item.status = IngredientStatusEnum.used # Update status
+        self._remove_quantity(pantry_item, quantity, IngredientStatusEnum.used)
         logger.debug("service.pantry.mark_used.status_updated", item_id=item_id)
 
         # The pantry session will commit the change when the request finishes.
@@ -140,8 +141,16 @@ class PantryService: # Renamed class
         )
         return pantry_item
 
-    # Add other pantry management methods here:
-    # async def add_new_item(...)
-    # async def define_new_ingredient(...)
-    # async def update_item_details(...)
-    # async def list_items(...)
+    @staticmethod
+    def _remove_quantity(item, requested, final_status):
+        available = item.remaining_quantity
+        if requested is not None and (available is None or requested <= 0 or requested > available):
+            raise InvalidStateError("Requested quantity is unavailable for this pantry item.")
+        if requested is not None and item.unit == "EACH" and requested != requested.to_integral_value():
+            raise InvalidStateError("Counted items require whole quantities.")
+        amount = available if requested is None else requested
+        if available is not None:
+            item.remaining_quantity = available - amount
+        if item.remaining_quantity is None or item.remaining_quantity == 0:
+            item.status = final_status
+        return amount

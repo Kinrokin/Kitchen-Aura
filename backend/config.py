@@ -104,20 +104,3 @@ def load_key_file(path_str: str) -> str: # Takes string path from settings
         raise RuntimeError(f"Unexpected error reading key file at '{path}': {e}") from e
 
 
-# --- Load Key Content Manually using Helper ---
-APP_PRIVATE_KEY: Optional[str] = None # Module-level variable
-APP_PUBLIC_KEY: Optional[str] = None # Module-level variable
-
-try:
-    # Attempt to load keys using the file paths defined in settings
-    APP_PRIVATE_KEY = load_key_file(settings.APP_PRIVATE_KEY_PATH)
-    APP_PUBLIC_KEY = load_key_file(settings.APP_PUBLIC_KEY_PATH)
-
-except RuntimeError:
-    # This block ensures that if key loading fails (due to FileNotFoundError locally),
-    # the program uses safe placeholder values instead of crashing.
-    logging.warning(
-        "WARNING: Failed to load private/public keys from disk. Using placeholders for local/migration operation."
-    )
-    APP_PRIVATE_KEY = "LOCAL_PLACEHOLDER_PRIVATE_KEY"
-    APP_PUBLIC_KEY = "LOCAL_PLACEHOLDER_PUBLIC_KEY"

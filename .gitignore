@@ -34,7 +34,7 @@ build/
 # --- Local Development Secrets & Config ---
 # NEVER commit your actual .env file or real secrets!
 .env
-dev-secrets/ # Ignore the entire development secrets folder
+dev-secrets/
 
 # --- Docker ---
 # Named volumes (like postgres_data) live outside the project dir,
@@ -56,3 +56,7 @@ override.tf.json
 *_override.tf
 *_override.tf.json
 .terraform.lock.hcl
+
+.local-keys/
+.venv/
+keys/*.pem

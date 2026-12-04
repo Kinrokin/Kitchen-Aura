@@ -1,0 +1,52 @@
+name: Receipt and pantry
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: kitchen_test
+          POSTGRES_USER: tester
+          POSTGRES_PASSWORD: local-test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      KITCHEN_TEST_DATABASE_URL: postgresql+psycopg2://tester:local-test@localhost:5432/kitchen_test
+      APP_PRIVATE_KEY_PATH: .local-keys/private.pem
+      APP_PUBLIC_KEY_PATH: .local-keys/public.pem
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install poetry==2.2.1
+      - run: poetry install --with dev --no-interaction
+      - run: poetry run python scripts/local_keys.py
+      - run: poetry run python -m pytest -q tests
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install cryptography
+      - name: Start the documented local installation
+        run: |
+          cp .env.example .env
+          python scripts/local_keys.py
+          echo "KITCHEN_LOCAL_UID=$(id -u)" >> .env
+          echo "KITCHEN_LOCAL_GID=$(id -g)" >> .env
+          docker compose up -d --build api
+      - run: python scripts/check_local_pantry.py
+      - if: always()
+        run: docker compose down -v

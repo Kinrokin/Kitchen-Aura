@@ -5,7 +5,7 @@ from uuid import UUID
 from functools import lru_cache # For caching stateless services
 from typing import AsyncGenerator, Callable # Type hinting
 from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Import our pantry connection and chef model
@@ -104,13 +104,11 @@ async def get_pantry_service( # Renamed
 
 # --- Security Dependency: Getting the Current Authenticated Chef ---
 # Defines how FastAPI gets the bearer token from the Authorization header
-oauth2_scheme = OAuth2PasswordBearer(
-    tokenUrl="/api/v1/tokens", # The URL where clients go to log in
-    description="Standard OAuth2 Password Flow for kitchen access."
-)
+bearer_scheme = HTTPBearer(auto_error=False, description="Use the access_token returned by POST /api/v1/tokens/.")
+
 
 async def get_current_chef( # Renamed function
-    token: str = Depends(oauth2_scheme), # Extracts the token from the header
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme), # Extracts the token from the header
     chef_repo: IChefRepository = Depends(get_chef_repository), # Needs DB access
     security_service: SecurityService = Depends(get_security_service) # Needs token decoding
 ) -> Chef: # Returns the authenticated Chef model
@@ -126,9 +124,12 @@ async def get_current_chef( # Renamed function
         headers={"WWW-Authenticate": "Bearer"},
     )
 
+    if credentials is None:
+        raise credentials_exception
+
     try:
         # Ask the security service to decode and validate the token (pass)
-        payload = security_service.decode_access_token(token)
+        payload = security_service.decode_kitchen_pass(credentials.credentials)
         # The 'sub' (subject) claim holds the Chef's ID
         chef_id_str: str | None = payload.get("sub")
         if chef_id_str is None:

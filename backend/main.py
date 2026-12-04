@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # --- 2. STANDARD & THIRD-PARTY IMPORTS ---
 import opentelemetry.trace
 from typing import Callable, Any, Dict, List, Union, Optional
+from fastapi.encoders import jsonable_encoder
 from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from opentelemetry import trace, metrics
@@ -143,7 +144,7 @@ def create_kitchen_app() -> FastAPI:
     origins = [
         "http://localhost:8000", 
         "http://localhost",
-        "*" # Allow all for dev
+        "http://127.0.0.1:8000",
     ]
 
     app.add_middleware(
@@ -186,14 +187,14 @@ def create_kitchen_app() -> FastAPI:
         request: Request, exc: StarletteHTTPException
     ) -> JSONResponse:
         problem = ProblemDetail(
-            title=exc.detail,
+            title=str(exc.detail),
             status=exc.status_code,
             detail=exc.detail,
             instance=str(request.url)
         )
         return JSONResponse(
             status_code=exc.status_code,
-            content=problem.model_dump()
+            content=jsonable_encoder(problem)
         )
 
     @app.exception_handler(RequestValidationError)
@@ -209,7 +210,7 @@ def create_kitchen_app() -> FastAPI:
         logger.warning("request.validation.failed", errors=exc.errors(), path=str(request.url))
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            content=problem.model_dump()
+            content=jsonable_encoder(problem)
         )
 
     @app.exception_handler(ItemNotFoundError)
@@ -224,7 +225,7 @@ def create_kitchen_app() -> FastAPI:
         )
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
-            content=problem.model_dump()
+            content=jsonable_encoder(problem)
         )
 
     @app.exception_handler(InvalidStateError)
@@ -233,13 +234,13 @@ def create_kitchen_app() -> FastAPI:
     ) -> JSONResponse:
         problem = ProblemDetail(
             title="Ingredient Status Conflict",
-            status=status.HTTP_4S09_CONFLICT,
+            status=status.HTTP_409_CONFLICT,
             detail=str(exc),
             instance=str(request.url)
         )
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
-            content=problem.model_dump()
+            content=jsonable_encoder(problem)
         )
 
     @app.exception_handler(ServiceError)
@@ -255,7 +256,7 @@ def create_kitchen_app() -> FastAPI:
         )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content=problem.model_dump()
+            content=jsonable_encoder(problem)
         )
 
 
@@ -277,7 +278,7 @@ def create_kitchen_app() -> FastAPI:
         )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content=problem.model_dump(),
+            content=jsonable_encoder(problem),
         )
 
     # --- Automatic Kitchen Monitoring (Tracing Middleware) ---
