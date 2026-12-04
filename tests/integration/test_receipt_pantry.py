@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import func, select
-from backend.models import InventoryItem, PantryItem, WasteLog
+from backend.models import InventoryItem, PantryItem, RawOcrEventLog, WasteLog
 
 @pytest.mark.asyncio
 async def test_signed_in_receipt_reopen_retry_and_partial_waste(client, db_session):
@@ -43,3 +43,39 @@ async def test_signed_in_receipt_reopen_retry_and_partial_waste(client, db_sessi
     assert [(row.quantity,row.unit) for row in logs] == [(Decimal(".5"),"POUND")]
     assert (await client.post(item+"/consume", headers=auth[0])).json()["status"] == "consumed"
     assert (await client.post(receipt, json=payload, headers=auth[0])).json() == result
+
+@pytest.mark.asyncio
+async def test_upgrade_preserves_historical_purchase_and_blocks_duplicate_stock(client, db_session):
+    from backend.services.security_service import SecurityService
+    owner = UUID("a0000000-0000-4000-8000-000000000001")
+    prior = await db_session.get(InventoryItem, UUID("a0000000-0000-4000-8000-000000000003"))
+    assert prior.canonical_value == 16 and prior.canonical_unit_of_measure == "POUND"
+    token = SecurityService().create_kitchen_pass("historical@example.org", owner)
+    response = await client.post("/api/v1/ingest/pillar1/", headers={"Authorization": "Bearer " + token},
+                                 json={"source_id":"old-receipt","raw_receipt_text":"Cheese 16 ounces $2.00"})
+    assert response.status_code == 409
+    assert await db_session.scalar(select(func.count()).select_from(PantryItem).where(PantryItem.chef_id == owner)) == 0
+    raw = await db_session.get(RawOcrEventLog, prior.source_event_id)
+    assert raw.client_source_id is None and raw.raw_ocr_payload["raw_text"] == "Cheese 16 ounces $2.00"
+
+
+@pytest.mark.asyncio
+async def test_interrupted_write_rolls_back_and_retries_once(client, auth_headers, db_session, test_chef, monkeypatch):
+    from backend.services.exceptions import ServiceError
+    from backend.services.ingestion_service import IngestionService
+    original = IngestionService.persist_sentinel_contract
+    async def interrupted(service, *args):
+        await original(service, *args)
+        raise ServiceError("Fictional interruption before commit.")
+    receipt = "/api/v1/ingest/pillar1/"
+    body = {"source_id":"interrupted","raw_receipt_text":"Milk 2 x 500 ml $4.79"}
+    with monkeypatch.context() as patch:
+        patch.setattr(IngestionService, "persist_sentinel_contract", interrupted)
+        assert (await client.post(receipt, headers=auth_headers, json=body)).status_code == 500
+    for model, key in [(PantryItem, PantryItem.chef_id), (RawOcrEventLog, RawOcrEventLog.user_id)]:
+        assert await db_session.scalar(select(func.count()).select_from(model).where(key == test_chef.chef_id)) == 0
+    replay = await client.post(receipt, headers=auth_headers, json=body)
+    assert replay.status_code == 201
+    assert Decimal(replay.json()["parsed_items"][0]["quantity"]) == 1
+    assert (await client.post(receipt, headers=auth_headers, json=body)).json() == replay.json()
+    assert await db_session.scalar(select(func.count()).select_from(PantryItem).where(PantryItem.chef_id == test_chef.chef_id)) == 1

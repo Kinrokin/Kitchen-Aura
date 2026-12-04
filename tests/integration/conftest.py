@@ -9,7 +9,7 @@ import pytest_asyncio
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -38,7 +38,26 @@ def test_sessionmaker():
         async_url = sync_url.set(drivername="postgresql+asyncpg").render_as_string(hide_password=False)
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(settings, "ASYNC_DATABASE_URL", async_url)
-            command.upgrade(Config("alembic.ini"), "head")
+            cfg = Config("alembic.ini")
+            command.upgrade(cfg, "c8bf7094730a")
+            # Materialize the prior data shape before exercising the deployed upgrade.
+            previous = create_engine(sync_url)
+            try:
+                with previous.begin() as conn:
+                    conn.execute(text("""INSERT INTO chef(chef_id,email,hashed_password,is_active)
+                        VALUES ('a0000000-0000-4000-8000-000000000001','historical@example.org','fixture-only',true)"""))
+                    conn.execute(text("""INSERT INTO product_taxonomy(taxonomy_id,canonical_name,version,is_active)
+                        VALUES (99,'Historical cheese',1,true)"""))
+                    conn.execute(text("""INSERT INTO raw_ocr_events_log(event_id,user_id,raw_ocr_payload,status)
+                        VALUES ('a0000000-0000-4000-8000-000000000002','a0000000-0000-4000-8000-000000000001',
+                        '{"client_source_id":"old-receipt","raw_text":"Cheese 16 ounces $2.00"}','PROCESSED')"""))
+                    conn.execute(text("""INSERT INTO inventory_item(inventory_item_id,source_event_id,user_id,product_taxonomy_id,
+                        canonical_value,canonical_unit_of_measure,is_consumed) VALUES
+                        ('a0000000-0000-4000-8000-000000000003','a0000000-0000-4000-8000-000000000002',
+                        'a0000000-0000-4000-8000-000000000001',99,16.000,'POUND',false)"""))
+            finally:
+                previous.dispose()
+            command.upgrade(cfg, "head")
         engine = create_async_engine(async_url, poolclass=NullPool)
         yield async_sessionmaker(engine, expire_on_commit=False)
 

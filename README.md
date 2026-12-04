@@ -16,7 +16,7 @@ In PowerShell use `Copy-Item .env.example .env` for the first step. A new instal
 
 ## Follow a receipt into the pantry
 
-1. Register through `POST /api/v1/chefs/` with email and password. Use the same JSON at `POST /api/v1/tokens/`. Use the returned access token as `Authorization: Bearer <token>` on pantry and receipt requests.
+1. Register through `POST /api/v1/chefs/` with email and password. Use the same JSON at `POST /api/v1/tokens/`. In the interactive documentation, paste the access token into the Authorize dialog. In an HTTP client use the returned access token as `Authorization: Bearer <token>` on pantry and receipt requests.
 2. Submit the following JSON to `POST /api/v1/ingest/pillar1/`:
 
    ```json
