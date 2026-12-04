@@ -98,7 +98,7 @@ class ChefService: # Renamed class
             # If the user didn't exist, run a dummy hash verification
             # to make the response time roughly the same as a valid user with a wrong password.
             if not chef:
-                self.security_service.verify_password(password, "dummy-hash-to-equalize-timing")
+                self.security_service.hash_password(password)
 
             # Record the failed login attempt metric
             self.security_service.login_fail_counter.add(1, {"email": email})

@@ -128,7 +128,7 @@ async def get_current_chef( # Renamed function
 
     try:
         # Ask the security service to decode and validate the token (pass)
-        payload = security_service.decode_access_token(token)
+        payload = security_service.decode_kitchen_pass(token)
         # The 'sub' (subject) claim holds the Chef's ID
         chef_id_str: str | None = payload.get("sub")
         if chef_id_str is None:

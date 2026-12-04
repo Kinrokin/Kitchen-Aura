@@ -165,6 +165,10 @@ class PantryItem(Base, TimestampMixin): # Renamed class
         # RESTRICT: Cannot delete a definition if items of that type exist in pantries.
     )
 
+    receipt_inventory_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("inventory_item.inventory_item_id"), unique=True)
+    remaining_quantity: Mapped[Optional[Decimal]] = mapped_column(sa.Numeric(16, 9))
+    unit: Mapped[Optional[str]] = mapped_column(sa.String(16))
+    item_name: Mapped[Optional[str]] = mapped_column(sa.Text)
     purchase_date: Mapped[date] = mapped_column(Date, nullable=False)
     best_before_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True) # Renamed column
     status: Mapped[IngredientStatusEnum] = mapped_column( # Use the enum
@@ -202,6 +206,9 @@ class WasteLog(Base):
         # RESTRICT: Protect historical data if a definition is deleted.
     )
 
+    pantry_item_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("pantry_item.item_id"))
+    quantity: Mapped[Optional[Decimal]] = mapped_column(sa.Numeric(16, 9))
+    unit: Mapped[Optional[str]] = mapped_column(sa.String(16))
     days_kept: Mapped[int] = mapped_column(Integer, nullable=False) # How long it lasted
     created_at: Mapped[datetime.datetime] = mapped_column( # Only need created_at for logs
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -254,6 +261,9 @@ class RawOcrEventLog(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), sa.ForeignKey('chef.chef_id'), nullable=False
     )
+    client_source_id: Mapped[Optional[str]] = mapped_column(sa.String(255))
+    result: Mapped[Optional[dict]] = mapped_column(JSONB)
+    __table_args__ = (sa.UniqueConstraint("user_id", "client_source_id", name="uq_receipt_chef_source"),)
     receipt_image_path: Mapped[str] = mapped_column(sa.Text, nullable=True)
     raw_ocr_payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
     status: Mapped[str] = mapped_column(T_IngestionStatus, nullable=False, default='PENDING')
@@ -294,8 +304,18 @@ class InventoryItem(Base):
     product_taxonomy_id: Mapped[int] = mapped_column(
         sa.Integer, sa.ForeignKey('product_taxonomy.taxonomy_id'), nullable=False
     )
-    canonical_value: Mapped[Decimal] = mapped_column(sa.DECIMAL(10, 3), nullable=False)
+    canonical_value: Mapped[Decimal] = mapped_column(sa.DECIMAL(16, 9), nullable=False)
     canonical_unit_of_measure: Mapped[str] = mapped_column(T_CanonicalUnit, nullable=False)
     predicted_expiry_utc: Mapped[datetime.datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     is_consumed: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=False)
     consumed_at_utc: Mapped[datetime.datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class PantryAdjustment(Base):
+    __tablename__ = "pantry_adjustment"
+    chef_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chef.chef_id"), primary_key=True)
+    operation_id: Mapped[uuid.UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True)
+    item_id: Mapped[uuid.UUID] = mapped_column(PgUUID(as_uuid=True))
+    action: Mapped[str] = mapped_column(String(16))
+    quantity: Mapped[Decimal] = mapped_column(sa.Numeric(16, 9))
+    result: Mapped[Optional[dict]] = mapped_column(JSONB)

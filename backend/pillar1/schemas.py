@@ -30,9 +30,10 @@ class ParsedItem(BaseModel):
     This contract maps to the InventoryItem table.
     """
     raw_text: str = Field(description="The original line item text.")
-    product_taxonomy_id: int = Field(description="The canonical ID from product_taxonomy.")
+    product_taxonomy_id: int | None = None
+    pantry_item_id: UUID | None = None
     item_name: str = Field(description="The canonical product name.")
-    quantity: Decimal = Field(max_digits=10, decimal_places=3)
+    quantity: Decimal = Field(max_digits=16, decimal_places=9)
     unit: CanonicalUnitEnum
     price: Decimal = Field(max_digits=10, decimal_places=2)
 
@@ -61,5 +62,5 @@ class RawIngestionInput(BaseModel):
     The raw data payload accepted by the API endpoint.
     This is used to create the RawOcrEventLog entry.
     """
-    source_id: str = Field(description="A unique client-side ID for this event.")
-    raw_receipt_text: str
+    source_id: str = Field(min_length=1, max_length=255, pattern=r"\S", description="A unique client-side ID for this event.")
+    raw_receipt_text: str = Field(min_length=1, max_length=100000, pattern=r"\S")

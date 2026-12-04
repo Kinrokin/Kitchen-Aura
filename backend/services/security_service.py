@@ -11,7 +11,7 @@ from jose import JWTError, jwt
 from opentelemetry import metrics
 
 # Import settings directly
-from backend.config import settings, APP_PRIVATE_KEY, APP_PUBLIC_KEY # Also import loaded keys
+from backend.config import settings, load_key_file # Also import loaded keys
 
 # --- Setup Kitchen Monitoring (Metrics) ---
 meter = metrics.get_meter("kitchen.security.service") # Themed meter name
@@ -43,8 +43,8 @@ class SecurityService:
 		logger.info("Password hasher configured.", algorithm="argon2id")
 
 		# --- Store Keys & Settings from Config ---
-		self.private_key = APP_PRIVATE_KEY # Use the key content loaded in config.py
-		self.public_key = APP_PUBLIC_KEY
+		self.private_key = load_key_file(settings.APP_PRIVATE_KEY_PATH) # Use the key content loaded in config.py
+		self.public_key = load_key_file(settings.APP_PUBLIC_KEY_PATH)
 		self.algorithm = settings.JWT_ALGORITHM
 		self.issuer = settings.JWT_ISSUER
 		self.audience = settings.JWT_AUDIENCE

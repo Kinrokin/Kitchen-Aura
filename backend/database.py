@@ -59,9 +59,6 @@ async def get_pantry_session() -> AsyncGenerator[AsyncSession, None]:
 try:
     logger.info("Creating synchronous pantry connection engine (for Alembic)...")
     sync_pantry_engine = create_engine(settings.DATABASE_URL)
-    # Test connection (optional but good practice)
-    with sync_pantry_engine.connect() as connection:
-        logger.info("✅ Synchronous pantry connection (for Alembic) ready.")
 except Exception as e:
     logging.critical("❌ FATAL: Failed to create sync database engine for Alembic.", exc_info=e)
     raise

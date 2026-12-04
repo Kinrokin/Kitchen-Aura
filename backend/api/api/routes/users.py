@@ -46,6 +46,7 @@ async def register_chef( # Renamed function
             background_tasks=background_tasks # Pass background tasks handler
         )
         # We need to refresh the object to load DB-generated values (like ID, timestamps)
+        await session.flush()
         await session.refresh(new_chef)
         return new_chef # Return the complete Chef object
 

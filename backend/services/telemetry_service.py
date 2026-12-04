@@ -26,6 +26,8 @@ def configure_kitchen_monitoring() -> None:
     Sets up OpenTelemetry tracing and metrics exporting via OTLP.
     This function has been moved from main.py to improve modularity.
     """
+    if not settings.OTEL_EXPORTER_OTLP_ENDPOINT:
+        return
     resource = Resource(attributes={"service.name": "kitchen-aura-api"})
 
     # --- Tracing Setup ---
