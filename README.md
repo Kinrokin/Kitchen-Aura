@@ -9,10 +9,10 @@ Clone `https://github.com/Kinrokin/Kitchen-Aura.git`. Install Python 3.11, the p
 ```sh
 cp .env.example .env
 python scripts/local_keys.py
-docker compose up --build
+KITCHEN_LOCAL_UID="$(id -u)" KITCHEN_LOCAL_GID="$(id -g)" docker compose up --build
 ```
 
-In PowerShell use `Copy-Item .env.example .env` for the first step. A new installation needs its own local signing keys. The generator refuses to replace existing keys. Set a local-only PostgreSQL password in the three matching fields in .env. The Compose ports bind to loopback. The database volume persists between ordinary Compose stops. Use your installation's backup procedure before migrating populated data. API documentation is at <http://localhost:8000/docs>.
+In PowerShell use `Copy-Item .env.example .env` and `docker compose up --build`. The POSIX user and group settings let the API read the generated owner-only key. A new installation needs its own local signing keys. The generator refuses to replace existing keys. Set a local-only PostgreSQL password in the three matching fields in .env. The Compose ports bind to loopback. The database volume persists between ordinary Compose stops. Use your installation's backup procedure before migrating populated data. API documentation is at <http://localhost:8000/docs>.
 
 ## Follow a receipt into the pantry
 

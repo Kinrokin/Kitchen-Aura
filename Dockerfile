@@ -5,7 +5,7 @@
 # PIVOT: Use the full Python image to ensure C-extension compatibility
 FROM python:3.11 AS builder
 # Install a specific recent version of Poetry known to have 'export'
-RUN pip install "poetry>=1.5.0" poetry-plugin-export
+RUN pip install "poetry==2.2.1" "poetry-plugin-export==1.9.0"
 WORKDIR /app
 COPY poetry.lock pyproject.toml ./
 # Export only production ingredients to a simple list

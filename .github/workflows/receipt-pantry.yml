@@ -31,3 +31,22 @@ jobs:
       - run: poetry install --with dev --no-interaction
       - run: poetry run python scripts/local_keys.py
       - run: poetry run python -m pytest -q tests
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install cryptography
+      - name: Start the documented local installation
+        run: |
+          cp .env.example .env
+          python scripts/local_keys.py
+          echo "KITCHEN_LOCAL_UID=$(id -u)" >> .env
+          echo "KITCHEN_LOCAL_GID=$(id -g)" >> .env
+          docker compose up -d --build api
+      - run: python scripts/check_local_pantry.py
+      - if: always()
+        run: docker compose down -v
