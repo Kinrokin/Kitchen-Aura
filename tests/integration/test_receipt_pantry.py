@@ -79,3 +79,69 @@ async def test_interrupted_write_rolls_back_and_retries_once(client, auth_header
     assert Decimal(replay.json()["parsed_items"][0]["quantity"]) == 1
     assert (await client.post(receipt, headers=auth_headers, json=body)).json() == replay.json()
     assert await db_session.scalar(select(func.count()).select_from(PantryItem).where(PantryItem.chef_id == test_chef.chef_id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_held_line_recovery_is_owned_atomic_and_keeps_the_original(client, auth_headers, db_session, test_chef):
+    root = "/api/v1/ingest/pillar1/"
+    held = "Milk 2 boxes $5.40"
+    receipt = {"source_id": "market-visit", "raw_receipt_text": "\n".join(("Cheese 2 x 8-oz $4.99", held, held))}
+    submitted = await client.post(root, json=receipt, headers=auth_headers)
+    assert submitted.status_code == 201, submitted.text
+    original = submitted.json()
+    assert [f["raw_line_item_text"] for f in original["failed_items"]] == [held, held]
+    assert len(original["parsed_items"]) == 1
+
+    def route(number):
+        return f"{root}{original['source_event_id']}/held/{number}/review"
+
+    async def confirm(number, wording, headers=auth_headers):
+        return await client.post(route(number), headers=headers, json={"corrected_line": wording})
+
+    corrected = "2% milk 2 x 500 ml $5.40"
+    assert (await client.get(route(1), headers=auth_headers)).status_code == 404
+    assert (await confirm(0, corrected)).status_code == 404
+    assert (await confirm(3, corrected)).status_code == 404
+    assert (await confirm(1, corrected, {})).status_code == 401
+
+    credentials = {"email": f"{uuid4()}@example.org", "password": "other-test-kitchen-password"}
+    assert (await client.post("/api/v1/chefs/", json=credentials)).status_code == 201
+    login = await client.post("/api/v1/tokens/", json=credentials)
+    other = {"Authorization": "Bearer " + login.json()["access_token"]}
+    assert (await confirm(1, corrected, other)).status_code == 404
+
+    for unclear in [held, "Milk $2.00\nEggs $1.50", "  "]:
+        assert (await confirm(1, unclear)).status_code == 409
+    assert (await client.get(route(1), headers=auth_headers)).status_code == 404
+    stock = select(func.count()).select_from(PantryItem).where(PantryItem.chef_id == test_chef.chef_id)
+    assert await db_session.scalar(stock) == 1
+
+    replies = await asyncio.gather(confirm(1, corrected), confirm(1, corrected))
+    assert [r.status_code for r in replies] == [201, 201], [r.text for r in replies]
+    saved = replies[0].json()
+    assert saved == replies[1].json()
+    lot = saved["parsed_items"][0]
+    assert (lot["item_name"], Decimal(lot["quantity"]), lot["unit"], Decimal(lot["price"])) == (
+        "2% milk", Decimal("1"), "LITER", Decimal("5.40"))
+    assert saved["failed_items"] == [] and lot["pantry_item_id"]
+    assert saved["source_event_id"] != original["source_event_id"]
+    assert (await confirm(1, "2% milk 1 gallon $5.40")).status_code == 409
+    assert (await client.get(route(1), headers=other)).status_code == 404
+    assert await db_session.scalar(stock) == 2
+    record = await db_session.get(RawOcrEventLog, UUID(saved["source_event_id"]))
+    assert record.raw_ocr_payload == {
+        "review_of": original["source_event_id"], "failed_item_number": 1, "original_line": held, "raw_text": corrected,
+    }
+    assert (await client.get(route(2), headers=auth_headers)).status_code == 404
+    second = (await confirm(2, corrected)).json()
+    assert second["source_event_id"] != saved["source_event_id"]
+    assert second["parsed_items"][0]["pantry_item_id"] != lot["pantry_item_id"]
+    assert await db_session.scalar(stock) == 3
+    path = "/api/v1/pantry/" + lot["pantry_item_id"]
+    consumed = await client.post(path + "/consume", headers=auth_headers,
+                                 json={"quantity": "0.25", "operation_id": str(uuid4())})
+    assert consumed.status_code == 200, consumed.text
+    assert Decimal((await client.get(path, headers=auth_headers)).json()["remaining_quantity"]) == Decimal(".75")
+    assert (await client.get(route(1), headers=auth_headers)).json() == saved
+    assert (await client.post(root, headers=auth_headers, json=receipt)).json() == original
+    assert await db_session.scalar(stock) == 3
