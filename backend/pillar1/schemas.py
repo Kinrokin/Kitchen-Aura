@@ -64,3 +64,8 @@ class RawIngestionInput(BaseModel):
     """
     source_id: str = Field(min_length=1, max_length=255, pattern=r"\S", description="A unique client-side ID for this event.")
     raw_receipt_text: str = Field(min_length=1, max_length=100000, pattern=r"\S")
+
+
+class ReviewedLineInput(BaseModel):
+    corrected_line: str = Field(min_length=1, max_length=2000,
+        description="One complete receipt line verified against the package or store record.")

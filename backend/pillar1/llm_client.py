@@ -9,16 +9,21 @@ from .schemas import CanonicalUnitEnum as Unit, FailedItem, FailureCodeEnum as C
 
 PRICE = re.compile(r"(?<![\w.\-])\$?\s*(\d{1,8}\.\d{2})\s*$")
 NUMBER = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\.\d+)"
-MEASURE = re.compile(r"(?<![\w.])(" + NUMBER + r")\s*(fl\s*oz|oz|ounces?|lbs?|pounds?|kg|kilograms?|g|grams?|ml|milliliters?|l|liters?|litres?|gal|gallons?|ea|each|ct|count)\b", re.I)
-COUNT = re.compile(r"^(" + NUMBER + r")\s+(?=[a-z])", re.I)
-MULTIPACK = re.compile(r"(?<![\w.])(\d+)\s*[x×]\s*$", re.I)
+MEASURE = re.compile(
+    r"(?<![\w.])(?:(?P<packs>\d+)\s*[x×]\s*)?(?P<amount>" + NUMBER + r")\s*-?\s*"
+    r"(?P<unit>fl\s*oz|oz|ounces?|lbs?|pounds?|kg|kilograms?|g|grams?|ml|milliliters?|"
+    r"l|liters?|litres?|gal|gallons?|ea|each|ct|count|dozen)\b", re.I
+)
+COUNT = re.compile(r"^(" + NUMBER + r")\s+(?=[a-z]|2%)", re.I)
+BARE_DOZEN = re.compile(r"\bdozen\b", re.I)
 PRODUCTS = {
     "milk": "Milk", "whole milk": "Whole milk", "almond milk": "Almond milk",
     "oat milk": "Oat milk", "skim milk": "Skim milk", "bread": "Bread",
+    "2% milk": "2% milk", "milk 2%": "2% milk", "bread loaves": "Bread",
     "bread loaf": "Bread", "loaves bread": "Bread", "loaves of bread": "Bread",
     "sourdough loaf": "Sourdough loaf", "cheese": "Cheese", "cheddar cheese": "Cheddar cheese",
     "cheddar cheese block": "Cheddar cheese block", "egg": "Eggs", "eggs": "Eggs",
-    "large eggs": "Large eggs",
+    "large eggs": "Large eggs", "eggs large": "Large eggs",
 }
 UNITS = {}
 for unit, factor, aliases in (
@@ -27,7 +32,7 @@ for unit, factor, aliases in (
     (Unit.KILOGRAM, Fraction(1, 1000), "g gram grams"),
     (Unit.GALLON, 1, "gal gallon gallons"), (Unit.GALLON, Fraction(1, 128), "floz"),
     (Unit.LITER, 1, "l liter liters litre litres"), (Unit.LITER, Fraction(1, 1000), "ml milliliter milliliters"),
-    (Unit.EACH, 1, "ea each ct count"),
+    (Unit.EACH, 1, "ea each ct count"), (Unit.EACH, 12, "dozen"),
 ):
     for alias in aliases.split():
         UNITS[alias] = unit, factor
@@ -54,19 +59,19 @@ def parse_line(line):
     measure = MEASURE.search(body)
     unit, qty = Unit.EACH, Fraction(1)
     if measure:
-        unit, factor = UNITS[re.sub(r"\s", "", measure[2].lower())]
-        qty = amount(measure[1]) * factor
-        before = body[:measure.start()].strip()
-        multi = MULTIPACK.search(before)
-        if multi:
-            qty *= int(multi[1])
-            before = before[:multi.start()].strip()
-        body = " ".join((before, body[measure.end():])).strip()
+        unit, factor = UNITS[re.sub(r"\s", "", measure["unit"].lower())]
+        qty = amount(measure["amount"]) * amount(measure["packs"] or "1") * factor
+        body = " ".join((body[:measure.start()], body[measure.end():])).strip()
     else:
-        count = COUNT.match(body)
-        if count:
-            qty = amount(count[1])
-            body = body[count.end():].strip()
+        dozen = BARE_DOZEN.search(body)
+        if dozen:
+            qty = Fraction(12)
+            body = " ".join((body[:dozen.start()], body[dozen.end():])).strip()
+        else:
+            count = COUNT.match(body)
+            if count:
+                qty = amount(count[1])
+                body = body[count.end():].strip()
     name = PRODUCTS.get(" ".join(body.casefold().split()))
     if not name:
         raise NeedsReview(Code.ITEM_NOT_CLASSIFIED, "Product or package description needs review")
