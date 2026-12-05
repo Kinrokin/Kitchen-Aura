@@ -25,3 +25,11 @@ def test_ordinary_receipts(text, name, qty, unit):
 def test_needs_review(line):
     with pytest.raises(NeedsReview):
         parse_line(line)
+
+
+
+def test_spaced_shelf_unit_and_price_separators():
+    item = parse_line("Cheese 8  -  oz  $  2.50")
+    assert (item.item_name, item.quantity, item.price) == ("Cheese", Decimal(".5"), Decimal("2.50"))
+    with pytest.raises(NeedsReview):
+        parse_line("Milk 2   boxes  $  5.40")
