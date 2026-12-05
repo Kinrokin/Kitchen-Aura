@@ -7,10 +7,10 @@ from uuid import UUID
 
 from .schemas import CanonicalUnitEnum as Unit, FailedItem, FailureCodeEnum as Code, ParsedItem, SentinelOutputContract
 
-PRICE = re.compile(r"(?<![\w.\-])\$?\s*(\d{1,8}\.\d{2})\s*$")
+PRICE = re.compile(r"(?<![\w.\-])(?:\$\s*)?(\d{1,8}\.\d{2})\s*$")
 NUMBER = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\.\d+)"
 MEASURE = re.compile(
-    r"(?<![\w.])(?:(?P<packs>\d+)\s*[x×]\s*)?(?P<amount>" + NUMBER + r")\s*-?\s*"
+    r"(?<![\w.])(?:(?P<packs>\d+)\s*[x×]\s*)?(?P<amount>" + NUMBER + r")\s*(?:-\s*)?"
     r"(?P<unit>fl\s*oz|oz|ounces?|lbs?|pounds?|kg|kilograms?|g|grams?|ml|milliliters?|"
     r"l|liters?|litres?|gal|gallons?|ea|each|ct|count|dozen)\b", re.I
 )
